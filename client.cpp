@@ -41,7 +41,7 @@ int main(int argc, char **argv)
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
 
-    if ((rv = getaddrinfo(argv[1], PORT, &hints, &servInfo) != 0))
+    if ((rv = getaddrinfo(argv[1], PORT, &hints, &servInfo)) != 0)
     {
         std::println("getaddrinfo: {}", gai_strerror(rv));
         return 1;
@@ -49,14 +49,14 @@ int main(int argc, char **argv)
 
     for (p = servInfo; p != nullptr; p = p->ai_next)
     {
-        if ((sockfd = socket(p->ai_family, p->ai_socktype, p->ai_protocol) == -1))
+        if ((sockfd = socket(p->ai_family, p->ai_socktype, p->ai_protocol)) == -1)
         {
             std::println("client: socket");
             continue;
         }
 
         inet_ntop(p->ai_family, getInAddr((sockaddr *)p->ai_addr), s, sizeof(s));
-
+        std::println("socket: {}", sockfd);
         std::println("client: attempting connection to {}", s);
 
         if (connect(sockfd, p->ai_addr, p->ai_addrlen) == -1)
@@ -81,7 +81,7 @@ int main(int argc, char **argv)
 
     freeaddrinfo(servInfo);
 
-    if ((numbytes = recv(sockfd, buf, MAXDATASIZE - 1, 0) == -1))
+    if ((numbytes = recv(sockfd, buf, MAXDATASIZE - 1, 0)) == -1)
     {
         std::println("recv");
         return 2;

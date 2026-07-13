@@ -37,13 +37,15 @@ int main()
 {
     int sockfd, newFd;
 
-    addrinfo hints = {}, *servInfo, *p;
-    sockaddr_storage theirAddr;
+    struct addrinfo hints = {}, *servInfo, *p;
+    struct sockaddr_storage theirAddr;
     socklen_t sinSize;
     struct sigaction sigAction;
     int yes = 1;
     char s[INET6_ADDRSTRLEN];
     int rv;
+
+    memset(&hints, 0, sizeof(hints));
 
     hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_STREAM;
@@ -57,11 +59,13 @@ int main()
 
     for (p = servInfo; p != nullptr; p = p->ai_next)
     {
-        if ((sockfd = socket(p->ai_family, p->ai_socktype, p->ai_protocol) == -1))
+        if ((sockfd = socket(p->ai_family, p->ai_socktype, p->ai_protocol)) == -1)
         {
             std::println("server: socket");
             continue;
         }
+
+        std::println("sockid: {}", sockfd);
 
         if (setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(int)) == -1)
         {

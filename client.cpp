@@ -1,97 +1,85 @@
-#include <stdio.h>
-
 #include <arpa/inet.h>
-#include <errno.h>
+#include <cstring>
+#include <iostream>
 #include <netdb.h>
-#include <netinet/in.h>
 #include <print>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/socket.h>
-#include <sys/types.h>
-#include <unistd.h>
+#include <thread>
 
-#define PORT "3490"
-#define MAXDATASIZE 100
+const char *port = "3000";
 
-void *getInAddr(sockaddr *sockAddr)
+void processSent(int sockfd)
 {
-    if (sockAddr->sa_family == AF_INET)
+    char buffer[512];
+    while (true)
     {
-        return &((sockaddr_in *)sockAddr)->sin_addr;
+        std::cin.getline(buffer, 512);
+        send(sockfd, buffer, 512, 0);
     }
-
-    return &((sockaddr_in6 *)sockAddr)->sin6_addr;
 }
 
 int main(int argc, char **argv)
 {
-    int sockfd, numbytes;
-    char buf[MAXDATASIZE];
-    struct addrinfo hints = {}, *servInfo, *p;
-    int rv;
-    char s[INET6_ADDRSTRLEN];
-
     if (argc != 2)
     {
-        std::println("usage: client hostname");
-        return -1;
-    }
-
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-
-    if ((rv = getaddrinfo(argv[1], PORT, &hints, &servInfo)) != 0)
-    {
-        std::println("getaddrinfo: {}", gai_strerror(rv));
+        std::println("usage: client <server ip address>");
         return 1;
     }
 
-    for (p = servInfo; p != nullptr; p = p->ai_next)
+    std::string serverAddress = argv[1];
+
+    addrinfo hints = {};
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_family = AF_INET;
+    // hints.ai_flags = AI_PASSIVE;
+
+    addrinfo *lists = nullptr;
+
+    if (getaddrinfo(serverAddress.data(), port, &hints, &lists) != 0)
     {
-        if ((sockfd = socket(p->ai_family, p->ai_socktype, p->ai_protocol)) == -1)
+        std::println("failed to get server address info");
+        return 1;
+    }
+
+    serverAddress.resize(INET_ADDRSTRLEN);
+
+    int sockfd = -1;
+    addrinfo info;
+    for (addrinfo *p = lists; p != nullptr; p = p->ai_next)
+    {
+        inet_ntop(AF_INET, p->ai_addr, serverAddress.data(), INET_ADDRSTRLEN);
+        std::println("addresses: {}", serverAddress);
+
+        sockfd = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
+        if (sockfd == -1)
         {
-            std::println("client: socket");
-            continue;
+            std::println("failed to create socket from addrinfo");
+            return 1;
         }
 
-        inet_ntop(p->ai_family, getInAddr((sockaddr *)p->ai_addr), s, sizeof(s));
-        std::println("socket: {}", sockfd);
-        std::println("client: attempting connection to {}", s);
-
-        if (connect(sockfd, p->ai_addr, p->ai_addrlen) == -1)
-        {
-            std::println("client: connect");
-            close(sockfd);
-            continue;
-        }
-
-        break;
+        info = *p;
     }
 
-    if (p == NULL)
+    if (connect(sockfd, info.ai_addr, info.ai_addrlen) != 0)
     {
-        std::println("client: failed to connect");
-        return 2;
+        std::println("failed to connect to server");
+        return 1;
     }
 
-    inet_ntop(p->ai_family, getInAddr((sockaddr *)p->ai_addr), s, sizeof(s));
+    char *name = getenv("USER");
 
-    std::println("client: connected to {}", s);
+    char buffer[512];
+    memset(buffer, 0, 512);
+    memcpy(buffer, name, strlen(name));
 
-    freeaddrinfo(servInfo);
+    send(sockfd, buffer, 512, 0);
 
-    if ((numbytes = recv(sockfd, buf, MAXDATASIZE - 1, 0)) == -1)
+    std::thread recieverThread(processSent, sockfd);
+
+    while (true)
     {
-        std::println("recv");
-        return 2;
+        recv(sockfd, buffer, 512, 0);
+        std::println("{}", buffer);
     }
-
-    buf[numbytes] = 0;
-
-    std::println("client: received {}", buf);
-
-    close(sockfd);
 
     return 0;
 }

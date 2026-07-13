@@ -1,140 +1,143 @@
 #include <arpa/inet.h>
-#include <errno.h>
+#include <cstring>
 #include <netdb.h>
-#include <netinet/in.h>
 #include <print>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/socket.h>
-#include <sys/types.h>
-#include <sys/wait.h>
+#include <thread>
 #include <unistd.h>
+#include <vector>
 
-#define PORT "3490"
-#define BACKLOG 10
+const char *port = "3000";
 
-void sigchld_handler(int s)
+void processReciever(int sockfd)
 {
-    int savedErrno = errno;
-    while (waitpid(-1, NULL, WNOHANG) > 0)
+    char data[512];
+    while (true)
     {
+        recv(sockfd, data, 512, 0);
+        std::println("reciever: {}", data);
+        send(sockfd, data, 512, 0);
+
+        memset(data, 0, 512);
     }
-    errno = savedErrno;
 }
 
-void *getInAddr(sockaddr *sockaddr)
+struct Client
 {
-    if (sockaddr->sa_family == AF_INET)
-    {
-        return &((sockaddr_in *)sockaddr)->sin_addr;
-    }
+    int sockfd = -1;
+    sockaddr addr;
+    std::string name = "Untitled";
 
-    return &((sockaddr_in6 *)sockaddr)->sin6_addr;
-}
+    char buffer[512];
+};
+
+std::vector<Client> clients;
 
 int main()
 {
-    int sockfd, newFd;
-
-    struct addrinfo hints = {}, *servInfo, *p;
-    struct sockaddr_storage theirAddr;
-    socklen_t sinSize;
-    struct sigaction sigAction;
-    int yes = 1;
-    char s[INET6_ADDRSTRLEN];
-    int rv;
-
-    memset(&hints, 0, sizeof(hints));
-
+    addrinfo hints = {};
     hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_STREAM;
     hints.ai_flags = AI_PASSIVE;
 
-    if ((rv = getaddrinfo(NULL, PORT, &hints, &servInfo) != 0))
+    addrinfo *lists = nullptr;
+
+    if (getaddrinfo(nullptr, port, &hints, &lists) != 0)
     {
-        std::println("getaddrinfo: {}", gai_strerror(rv));
-        return 1;
+        std::println("getaddrinfo error: nullptr domain, port {}", port);
+        return -1;
     }
 
-    for (p = servInfo; p != nullptr; p = p->ai_next)
+    std::string serverAddress;
+    serverAddress.resize(INET_ADDRSTRLEN);
+
+    int sockfd = -1;
+
+    addrinfo info = {};
+
+    for (addrinfo *p = lists; p != nullptr; p = p->ai_next)
     {
-        if ((sockfd = socket(p->ai_family, p->ai_socktype, p->ai_protocol)) == -1)
-        {
-            std::println("server: socket");
-            continue;
-        }
+        inet_ntop(AF_INET, p->ai_addr, serverAddress.data(), INET_ADDRSTRLEN);
+        std::println("addresses: {}", serverAddress);
 
-        std::println("sockid: {}", sockfd);
-
-        if (setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(int)) == -1)
+        sockfd = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
+        if (sockfd == -1)
         {
-            std::println("setsockopt");
+            std::println("failed to open a socket");
             return 1;
         }
 
-        if (bind(sockfd, p->ai_addr, p->ai_addrlen) == -1)
+        if (bind(sockfd, p->ai_addr, p->ai_addrlen) != 0)
         {
-            close(sockfd);
-            std::println("server: bind");
-            continue;
+            std::println("failed to bind socket to server address");
+            return 1;
         }
+
+        if (errno == EADDRINUSE)
+        {
+            std::println("port in use");
+            return 1;
+        }
+
+        info = *p;
 
         break;
     }
 
-    freeaddrinfo(servInfo);
+    inet_ntop(AF_INET, info.ai_addr, serverAddress.data(), INET_ADDRSTRLEN);
+    std::println("server address: {}", serverAddress);
 
-    if (p == nullptr)
+    freeaddrinfo(lists);
+
+    if (listen(sockfd, 10) != 0)
     {
-        std::println("server: Failed to bind");
+        std::println("listen failed");
         return 1;
     }
 
-    if (listen(sockfd, BACKLOG) == -1)
+    for (int i = 0; i < 2; i++)
     {
-        perror("listen");
-        return 1;
-    }
+        sockaddr addr;
+        socklen_t addrLen = 0;
+        int newSockFd = accept(sockfd, &addr, &addrLen);
+        if (newSockFd == -1)
+        {
+            std::println("failed to accept new connection");
+        }
 
-    sigAction.sa_handler = sigchld_handler;
-    sigemptyset(&sigAction.sa_mask);
-    sigAction.sa_flags = SA_RESTART;
-    if (sigaction(SIGCHLD, &sigAction, NULL) == -1)
-    {
-        std::println("sigaction");
-        return 1;
-    }
+        char name[512];
+        recv(newSockFd, name, 512, 0);
 
-    std::println("server: waiting for connections");
+        Client client;
+        client.addr = addr;
+        client.sockfd = newSockFd;
+        client.name = name;
+        std::println("server: {} connected", client.name);
+        clients.push_back(client);
+    }
 
     while (true)
     {
-        sinSize = sizeof(theirAddr);
-        newFd = accept(sockfd, (sockaddr *)&theirAddr, &sinSize);
-        if (newFd == -1)
+        for (Client &client : clients)
         {
-            std::println("accept");
-            continue;
-        }
-
-        inet_ntop(theirAddr.ss_family, getInAddr((sockaddr *)&theirAddr), s, sizeof(s));
-
-        std::println("server: got connection from: {}", s);
-
-        if (!fork())
-        {
-            close(sockfd);
-            if (send(newFd, "Hello world", 13, 0) == -1)
+            int byteRecieved = recv(client.sockfd, client.buffer, 512, MSG_DONTWAIT);
+            if (byteRecieved > 0)
             {
-                std::println("send");
-            }
-            close(newFd);
-            return 0;
-        }
+                std::println("recieved: {} {}", client.name, client.buffer);
+                for (int i = 0; i < clients.size(); i++)
+                {
+                    if (client.sockfd == clients[i].sockfd)
+                    {
+                        continue;
+                    }
 
-        close(newFd);
+                    send(clients[i].sockfd, std::format("{}: {}", client.name, client.buffer).c_str(), 512,
+                         MSG_DONTWAIT);
+                }
+            }
+        }
     }
+
+    std::println("finished");
 
     return 0;
 }
